@@ -190,15 +190,6 @@ export function languageFrom(raw: string | null | undefined): Language {
   return /^pt/i.test(raw ?? '') ? 'pt-BR' : 'en';
 }
 
-/**
- * Obsidian's UI language. A fresh install that follows the OS language stores no `language` setting, so the
- * stored value alone reads as English there; moment's locale, which Obsidian sets to its UI language, covers
- * versions without `getLanguage()`.
- */
-export function languageCode(fromApi: string | null, stored: string | null, momentLocale: string): string {
-  return fromApi || stored || momentLocale;
-}
-
 export function setLanguage(code: string | null | undefined): void {
   current = languageFrom(code);
 }

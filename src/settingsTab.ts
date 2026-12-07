@@ -182,15 +182,12 @@ export class DoitSettingTab extends PluginSettingTab {
       const box = label.createEl('input', { type: 'checkbox' });
       box.checked = node.ticked;
       label.createSpan({ text: node.label });
-      box.addEventListener('change', async () => {
+      box.addEventListener('change', () => {
         box.disabled = true;
-        try {
-          await node.onToggle(box.checked);
-        } catch (e) {
-          new Notice(t('noticeError', { error: errorText(e) }));
-        } finally {
-          this.display();
-        }
+        void node
+          .onToggle(box.checked)
+          .catch((e: unknown) => new Notice(t('noticeError', { error: errorText(e) })))
+          .finally(() => this.display());
       });
       if (open && node.children.length > 0) this.renderTree(li, node.children, '');
     }

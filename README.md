@@ -8,11 +8,11 @@ Two-way sync between your vault and your [do-it](https://github.com/reinaldomore
 - **Network use.** The plugin talks only to the do-it backend (a Supabase project: its sign-in service and its notes API), and only to sign in, refresh the session and sync the notebooks and notes you selected. It contacts no other server.
 - **Sign-in token.** Stored in Obsidian's secret storage when your Obsidian version has it. Older versions fall back to the plugin's `data.json` inside your vault, and the settings tab warns about it: a vault that is synced or shared with other people then carries the token. Signing out revokes the token where the server supports it and deletes the stored copy.
 - **No telemetry, no ads, no payments.** The plugin collects and sends nothing beyond the sync described above.
-- Works on Obsidian desktop and mobile. The plugin's own text follows Obsidian's language (English or Brazilian Portuguese).
+- Works on Obsidian desktop and mobile, version 1.8.7 or later. The plugin's own text follows Obsidian's language (English or Brazilian Portuguese).
 
 ## Install
 
-- **Community plugins:** Settings → Community plugins → Browse → search for "do-it" (available once the plugin is accepted in the community list).
+- **Community plugins:** Settings → Community plugins → Browse → search for "do-it" (available once the plugin is listed in the Obsidian community directory).
 - **By hand:** download `main.js`, `manifest.json` and `styles.css` from the [latest release](https://github.com/reinaldomoreira/do-it-obsidian/releases/latest), copy them into `<vault>/.obsidian/plugins/do-it-sync/`, then enable **do-it** under Settings → Community plugins.
 
 ## Build from source

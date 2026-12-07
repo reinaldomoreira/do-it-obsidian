@@ -1,8 +1,8 @@
-import { debounce, getLanguage, moment, Notice, Plugin, TFolder, type ObsidianProtocolData } from 'obsidian';
+import { debounce, getLanguage, Notice, Plugin, TFolder, type ObsidianProtocolData } from 'obsidian';
 import { PostgrestApi, type RemoteNotebook } from './api';
 import { authorizeUrl, discover, exchangeCode, pkcePair, register, Session, type TokenStore } from './auth';
 import { errorText, NotSignedInError } from './errors';
-import { languageCode, setLanguage, t } from './i18n';
+import { setLanguage, t } from './i18n';
 import { uuidv7 } from './ids';
 import { ObsidianBases } from './obsidianBases';
 import { obsidianHttp } from './obsidianHttp';
@@ -18,7 +18,7 @@ import type { Selection } from './selection';
 import { SessionGuard } from './sessionGuard';
 import { completeSignIn, type SignInOutcome } from './signInReturn';
 import { DoitSettingTab } from './settingsTab';
-import { confirmHeld, forgetRetiredFile, heldCount, type SyncData } from './state';
+import { confirmHeld, forgetRetiredFile, heldCount } from './state';
 import { rebaseFolder, runSync, type SyncDeps, type SyncReport } from './sync';
 
 const DEBOUNCE_MS = 5_000;
@@ -43,8 +43,7 @@ export default class DoitSyncPlugin extends Plugin {
   private readonly requestSync = debounce(() => void this.runNow(), DEBOUNCE_MS, true);
 
   async onload(): Promise<void> {
-    // `getLanguage` is undefined before Obsidian 1.8.7 (minAppVersion is 1.6.6).
-    setLanguage(languageCode(typeof getLanguage === 'function' ? getLanguage() : null, window.localStorage.getItem('language'), moment.locale()));
+    setLanguage(getLanguage());
     this.data = withDefaults(((await this.loadData()) ?? {}) as Partial<PluginData>);
     if (!this.data.secretKey) {
       this.data.secretKey = Array.from(randomBytes(8), (b) => b.toString(16).padStart(2, '0')).join('');

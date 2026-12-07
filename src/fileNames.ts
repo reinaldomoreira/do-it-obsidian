@@ -21,7 +21,7 @@ function capLength(name: string): string {
 }
 
 export function sanitizeFileName(name: string, fallback = 'untitled'): string {
-  // eslint-disable-next-line no-control-regex
+  // eslint-disable-next-line no-control-regex -- control characters are exactly what a file name must lose
   let clean = name.replace(/[\\/:*?"<>|\x00-\x1F\x7F#^[\]]/g, '_').trim();
   clean = capLength(clean).replace(/[. ]+$/, '');
   if (clean === '') clean = fallback;
