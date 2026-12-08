@@ -35,7 +35,7 @@ interface Def {
   name: string;
   desc?: string;
   searchable?: boolean;
-  draw(setting: Setting): void;
+  draw: (setting: Setting) => void;
 }
 
 export class DoitSettingTab extends PluginSettingTab {
