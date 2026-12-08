@@ -1,4 +1,4 @@
-import { Notice, PluginSettingTab, Setting, type App } from 'obsidian';
+import { Notice, PluginSettingTab, requireApiVersion, Setting, type App, type SettingDefinitionRender } from 'obsidian';
 import type { RemoteNotebook } from './api';
 import { errorText } from './errors';
 import { currentLanguage, t, tCount } from './i18n';
@@ -30,6 +30,14 @@ interface Row {
   onToggle(checked: boolean): Promise<void>;
 }
 
+/** A settings row: what Obsidian's settings search indexes, and how the row is drawn on every version. */
+interface Def {
+  name: string;
+  desc?: string;
+  searchable?: boolean;
+  draw(setting: Setting): void;
+}
+
 export class DoitSettingTab extends PluginSettingTab {
   private readonly collapsed = new Set<string>();
 
@@ -37,73 +45,121 @@ export class DoitSettingTab extends PluginSettingTab {
     super(app, plugin);
   }
 
-  display(): void {
-    const { containerEl } = this;
-    containerEl.empty();
+  // One list feeds both: Obsidian 1.13+ renders it itself (and indexes the names for settings search), older versions through display().
+  private defs(): Def[] {
     const data = this.plugin.data;
-
     const signedIn = this.plugin.isSignedIn();
-    new Setting(containerEl)
-      .setName(t('settingsAccountName'))
-      .setDesc(signedIn ? t('settingsAccountSignedIn') : t('settingsAccountSignedOut'))
-      .addButton((b) =>
-        b
-          .setButtonText(signedIn ? t('settingsSignOut') : t('settingsSignIn'))
-          .setCta()
-          .onClick(async () => {
-            if (signedIn) await this.plugin.signOut();
-            else await this.plugin.signIn();
-            this.display();
-          }),
-      );
-    if (signedIn && !this.plugin.tokenStoreSecure()) {
-      this.note(containerEl, t('settingsInsecureWarning'), true);
-    }
-
-    new Setting(containerEl)
-      .setName(t('settingsPollName'))
-      .setDesc(t('settingsPollDesc', { min: POLL_MIN, max: POLL_MAX }))
-      .addText((x) =>
-        x.setValue(String(data.pollMinutes)).onChange(async (v) => {
-          const n = Number(v);
-          if (v.trim() !== '' && Number.isFinite(n)) await this.plugin.setPollMinutes(n);
-        }),
-      );
-
-    this.note(containerEl, data.sync.lastSync ? t('settingsLastSync', { time: new Date(data.sync.lastSync).toLocaleString(currentLanguage()) }) : t('settingsLastSyncNever'));
-    if (data.sync.lastError) this.note(containerEl, t('settingsLastError', { error: data.sync.lastError }), true);
+    const note = (text: string, warning = false): Def => ({
+      name: text,
+      // Status text, not a setting to look up.
+      searchable: false,
+      draw: (s) => {
+        s.settingEl.addClass('do-it-block');
+        s.setName('').setDesc(text);
+        if (warning) s.descEl.addClass('mod-warning');
+      },
+    });
+    const rows: Def[] = [
+      {
+        name: t('settingsAccountName'),
+        draw: (s) =>
+          void s
+            .setName(t('settingsAccountName'))
+            .setDesc(signedIn ? t('settingsAccountSignedIn') : t('settingsAccountSignedOut'))
+            .addButton((b) =>
+              b
+                .setButtonText(signedIn ? t('settingsSignOut') : t('settingsSignIn'))
+                .setCta()
+                .onClick(async () => {
+                  if (this.plugin.isSignedIn()) await this.plugin.signOut();
+                  else await this.plugin.signIn();
+                  this.redraw();
+                }),
+            ),
+      },
+    ];
+    if (signedIn && !this.plugin.tokenStoreSecure()) rows.push(note(t('settingsInsecureWarning'), true));
+    rows.push({
+      name: t('settingsPollName'),
+      draw: (s) =>
+        void s
+          .setName(t('settingsPollName'))
+          .setDesc(t('settingsPollDesc', { min: POLL_MIN, max: POLL_MAX }))
+          .addText((x) =>
+            x.setValue(String(data.pollMinutes)).onChange(async (v) => {
+              const n = Number(v);
+              if (v.trim() !== '' && Number.isFinite(n)) await this.plugin.setPollMinutes(n);
+            }),
+          ),
+    });
+    rows.push(note(data.sync.lastSync ? t('settingsLastSync', { time: new Date(data.sync.lastSync).toLocaleString(currentLanguage()) }) : t('settingsLastSyncNever')));
+    if (data.sync.lastError) rows.push(note(t('settingsLastError', { error: data.sync.lastError }), true));
 
     const held = this.plugin.heldDeleteCount();
     if (held > 0) {
-      new Setting(containerEl)
-        .setDesc(tCount('settingsHeldDeletes', held))
-        .addButton((b) => b.setButtonText(t('settingsHeldDeletesConfirm')).onClick(() => void this.plugin.confirmHeldDeletes().then(() => this.display())));
+      rows.push({
+        name: tCount('settingsHeldDeletes', held),
+        draw: (s) =>
+          void s
+            .setName('')
+            .setDesc(tCount('settingsHeldDeletes', held))
+            .addButton((b) => b.setButtonText(t('settingsHeldDeletesConfirm')).onClick(() => void this.plugin.confirmHeldDeletes().then(() => this.redraw()))),
+      });
     }
 
     // Both trees draw from one plan, which needs do-it's notebooks: what a folder syncs depends on where they go.
-    new Setting(containerEl).setName(t('settingsFoldersHeading')).setDesc(t('settingsFoldersDesc')).setHeading();
-    const foldersEl = containerEl.createDiv();
-    new Setting(containerEl).setName(t('settingsNotebooksHeading')).setDesc(t('settingsNotebooksDesc')).setHeading();
-    const notebooksEl = containerEl.createDiv();
-    const say = (text: string) => {
-      for (const el of [foldersEl, notebooksEl]) {
-        el.empty();
-        this.note(el, text);
-      }
-    };
-    if (!signedIn) return say(t('settingsNotebooksSignedOut'));
-    say(t('settingsNotebooksLoading'));
-    this.plugin
-      .withApi((api) => api.listNotebooks())
-      .then((all) => {
-        const k = this.known(all);
-        const plan = planSelection(this.selection, all, data.sync);
-        foldersEl.empty();
-        notebooksEl.empty();
-        this.renderTree(foldersEl, this.folderTree(plan, k), t('settingsNoFolders'));
-        this.renderTree(notebooksEl, this.notebookNodes(notebookTree(all), plan, k), '');
-      })
-      .catch((e: unknown) => say(t('settingsNotebooksError', { error: errorText(e) })));
+    // Fetched on the first draw only: Obsidian also asks for the definitions at startup, to index them for search.
+    let loading: Promise<{ plan: Plan; all: RemoteNotebook[]; k: Known }> | undefined;
+    const load = () =>
+      (loading ??= this.plugin.withApi((api) => api.listNotebooks()).then((all) => ({ plan: planSelection(this.selection, all, data.sync), all, k: this.known(all) })));
+    const tree = (heading: string, desc: string, build: (loaded: { plan: Plan; all: RemoteNotebook[]; k: Known }) => Row[], emptyText: string): Def[] => [
+      { name: heading, desc, draw: (s) => void s.setName(heading).setDesc(desc).setHeading() },
+      {
+        name: heading,
+        searchable: false,
+        draw: (s) => {
+          const el = s.settingEl;
+          el.addClass('do-it-block');
+          const say = (text: string) => {
+            el.empty();
+            el.createDiv({ cls: 'setting-item-description', text });
+          };
+          if (!signedIn) return say(t('settingsNotebooksSignedOut'));
+          say(t('settingsNotebooksLoading'));
+          load()
+            .then((loaded) => {
+              const nodes = build(loaded);
+              if (nodes.length === 0 && emptyText) return say(emptyText);
+              el.empty();
+              el.toggle(nodes.length > 0);
+              this.renderTree(el, nodes);
+            })
+            .catch((e: unknown) => say(t('settingsNotebooksError', { error: errorText(e) })));
+        },
+      },
+    ];
+    rows.push(...tree(t('settingsFoldersHeading'), t('settingsFoldersDesc'), ({ plan, k }) => this.folderTree(plan, k), t('settingsNoFolders')));
+    rows.push(...tree(t('settingsNotebooksHeading'), t('settingsNotebooksDesc'), ({ plan, all, k }) => this.notebookNodes(notebookTree(all), plan, k), ''));
+    return rows;
+  }
+
+  getSettingDefinitions(): SettingDefinitionRender[] {
+    return this.defs().map(({ draw, ...def }) => ({ ...def, render: draw }));
+  }
+
+  /** Obsidian older than 1.13 has no declarative settings and calls this instead. */
+  display(): void {
+    this.draw();
+  }
+
+  private draw(): void {
+    this.containerEl.empty();
+    for (const def of this.defs()) def.draw(new Setting(this.containerEl));
+  }
+
+  private redraw(): void {
+    if (requireApiVersion('1.13.0')) this.update();
+    else this.draw();
   }
 
   /** Redraws for a finished run, unless that would steal focus from a text field or the tab is not on screen. */
@@ -112,7 +168,7 @@ export class DoitSettingTab extends PluginSettingTab {
     if (!el.isShown()) return;
     const active = el.ownerDocument.activeElement;
     if (active instanceof HTMLInputElement && active.type === 'text' && el.contains(active)) return;
-    this.display();
+    this.redraw();
   }
 
   private get selection(): Selection {
@@ -149,17 +205,9 @@ export class DoitSettingTab extends PluginSettingTab {
     }));
   }
 
-  /** A line of text laid out like a setting row, so it lines up with the settings around it on desktop and mobile. */
-  private note(el: HTMLElement, text: string, warning = false): void {
-    el.createDiv({ cls: 'setting-item do-it-block' }).createDiv({ cls: warning ? 'setting-item-description mod-warning' : 'setting-item-description', text });
-  }
-
-  private renderTree(el: HTMLElement, nodes: Row[], emptyText: string): void {
-    if (nodes.length === 0) {
-      if (emptyText) this.note(el, emptyText);
-      return;
-    }
-    const ul = (el.matches('li') ? el : el.createDiv({ cls: 'setting-item do-it-block' })).createEl('ul', { cls: 'do-it-tree' });
+  private renderTree(el: HTMLElement, nodes: Row[]): void {
+    if (nodes.length === 0) return;
+    const ul = el.createEl('ul', { cls: 'do-it-tree' });
     for (const node of nodes) {
       const li = ul.createEl('li');
       const row = li.createDiv({ cls: 'do-it-tree-row' });
@@ -175,7 +223,7 @@ export class DoitSettingTab extends PluginSettingTab {
         toggle.addEventListener('click', () => {
           if (open) this.collapsed.add(node.key);
           else this.collapsed.delete(node.key);
-          this.display();
+          this.redraw();
         });
       }
       const label = row.createEl('label', { cls: 'do-it-tree-label' });
@@ -187,9 +235,9 @@ export class DoitSettingTab extends PluginSettingTab {
         void node
           .onToggle(box.checked)
           .catch((e: unknown) => new Notice(t('noticeError', { error: errorText(e) })))
-          .finally(() => this.display());
+          .finally(() => this.redraw());
       });
-      if (open && node.children.length > 0) this.renderTree(li, node.children, '');
+      if (open && node.children.length > 0) this.renderTree(li, node.children);
     }
   }
 

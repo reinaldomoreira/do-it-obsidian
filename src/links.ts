@@ -105,9 +105,9 @@ function replaceOutsideCode(text: string, pattern: RegExp, fn: (m: RegExpExecArr
   let out = '';
   let last = 0;
   for (const m of text.matchAll(pattern)) {
-    const start = m.index!;
+    const start = m.index;
     const end = start + m[0].length;
-    const replacement = inCode(start, end) ? null : fn(m as RegExpExecArray);
+    const replacement = inCode(start, end) ? null : fn(m);
     if (replacement === null) continue;
     out += text.slice(last, start) + replacement;
     last = end;

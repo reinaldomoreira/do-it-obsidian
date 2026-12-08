@@ -352,7 +352,7 @@ async function syncFolders(c: Ctx): Promise<Folders> {
     ].filter((e) => e !== lost && isUnder(e, lost)).map((e) => e.slice(lost.length + 1));
     const hits = [...byFolder]
       // Only notes that sat directly in the vanished folder reveal it: one that moved into a subfolder would point at that subfolder.
-      .filter(([folder, ids]) => ids.every((n) => data.notes[n]?.notebookId === id && dirname(data.notes[n]!.path) === lost) && !below.some((r) => folder === r || folder.endsWith(`/${r}`)))
+      .filter(([folder, ids]) => ids.every((n) => data.notes[n]?.notebookId === id && dirname(data.notes[n].path) === lost) && !below.some((r) => folder === r || folder.endsWith(`/${r}`)))
       .map(([folder]) => folder);
     // Several qualify: a guess could pick a folder holding unticked files, so none is taken (the exclusion guard below takes over).
     return hits.length === 1 ? hits[0]! : null;
@@ -454,7 +454,7 @@ async function syncFolders(c: Ctx): Promise<Folders> {
     // The id is fixed before the insert, so a lost answer or a crash is followed by the same insert (which the server ignores), not a second notebook.
     // A key shared by two folders that differ only by case (Linux) may hold an id a notebook already took for the other one.
     if (pending[k] === undefined || data.notebooks[pending[k]] !== undefined) { pending[k] = newId(); await deps.persist?.(); }
-    const id = pending[k]!;
+    const id = pending[k];
     const row = await api.insertNotebook({
       id, owner_id: me, name: cap(basename(folder), NAME_MAX), parent_id: parentId,
       order_key: orderKeyAfter(maxKey(siblings.map((n) => n.order_key)), rnd), created_at: deps.now().toISOString(),
@@ -575,7 +575,7 @@ async function syncNotes(c: Ctx, rem: Remote, folders: Folders, scan: Scan): Pro
   if (unknown.length > 0) ingest(await api.notesByIds(unknown), true);
 
   // A trashed note whose file is back: the poll will not return its row again, so read it.
-  const comeBack = [...loc.keys()].filter((id) => data.notes[id]?.trashed && !data.notes[id]!.missing && !remote.has(id));
+  const comeBack = [...loc.keys()].filter((id) => data.notes[id]?.trashed && !data.notes[id].missing && !remote.has(id));
   if (comeBack.length > 0) ingest(await api.notesByIds(comeBack), true);
 
   const ctxFor = (source: string): LinkContext => ({

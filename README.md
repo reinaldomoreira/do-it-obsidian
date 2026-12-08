@@ -6,13 +6,14 @@ Two-way sync between your vault and your [do-it](https://github.com/reinaldomore
 
 - **A do-it account is required.** The plugin signs in to your account through do-it's own sign-in page (OAuth 2.1 with PKCE) and never sees your password. You can revoke the connection at any time under Connected apps in do-it.
 - **Network use.** The plugin talks only to the do-it backend (a Supabase project: its sign-in service and its notes API), and only to sign in, refresh the session and sync the notebooks and notes you selected. It contacts no other server.
+- **Vault access.** The plugin lists the vault's folders and Markdown file paths, to draw the folder picker and to find the files under the folders you ticked. Only notes under those folders are read, changed or sent to do-it.
 - **Sign-in token.** Stored in Obsidian's secret storage when your Obsidian version has it. Older versions fall back to the plugin's `data.json` inside your vault, and the settings tab warns about it: a vault that is synced or shared with other people then carries the token. Signing out revokes the token where the server supports it and deletes the stored copy.
 - **No telemetry, no ads, no payments.** The plugin collects and sends nothing beyond the sync described above.
 - Works on Obsidian desktop and mobile, version 1.8.7 or later. The plugin's own text follows Obsidian's language (English or Brazilian Portuguese).
 
 ## Install
 
-- **Community plugins:** Settings → Community plugins → Browse → search for "do-it" (available once the plugin is listed in the Obsidian community directory).
+- **Community plugins:** Settings → Community plugins → Browse → search for "do-it", or open [its directory page](https://community.obsidian.md/plugins/do-it-sync).
 - **By hand:** download `main.js`, `manifest.json` and `styles.css` from the [latest release](https://github.com/reinaldomoreira/do-it-obsidian/releases/latest), copy them into `<vault>/.obsidian/plugins/do-it-sync/`, then enable **do-it** under Settings → Community plugins.
 
 ## Build from source
