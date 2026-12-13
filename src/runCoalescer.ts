@@ -10,7 +10,7 @@ export class RunCoalescer<T> {
       return null;
     }
     this.running = true;
-    let result: T | null = null;
+    let result: T | null;
     try {
       do {
         this.again = false;

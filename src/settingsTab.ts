@@ -167,7 +167,7 @@ export class DoitSettingTab extends PluginSettingTab {
     const el = this.containerEl;
     if (!el.isShown()) return;
     const active = el.ownerDocument.activeElement;
-    if (active instanceof HTMLInputElement && active.type === 'text' && el.contains(active)) return;
+    if (active?.instanceOf(HTMLInputElement) && active.type === 'text' && el.contains(active)) return;
     this.redraw();
   }
 
