@@ -38,17 +38,6 @@ export interface TokenStore {
   readonly secure: boolean;
 }
 
-export interface PluginDataAccess { load(): Promise<Tokens | null>; save(t: Tokens | null): Promise<void> }
-
-/** Fallback when the app has no secret storage: lives in the plugin's data.json (secure = false). */
-export class PluginDataTokenStore implements TokenStore {
-  readonly secure = false;
-  constructor(private readonly data: PluginDataAccess) {}
-  load() { return this.data.load(); }
-  save(t: Tokens) { return this.data.save(t); }
-  clear() { return this.data.save(null); }
-}
-
 const b64url = (bytes: Uint8Array) => {
   let s = '';
   for (const b of bytes) s += String.fromCharCode(b);

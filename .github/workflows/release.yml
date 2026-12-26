@@ -21,14 +21,14 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Tag must match manifest.json
         run: '[ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" = "$(jq -r .version manifest.json)" ]'
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "22"
-      - run: npm ci && npm run typecheck && npm run build
-      - uses: actions/attest@v4
+      - run: npm ci --ignore-scripts && npm run typecheck && npm run build
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
           subject-path: |
             main.js

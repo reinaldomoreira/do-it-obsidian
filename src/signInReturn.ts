@@ -4,7 +4,7 @@ import type { PendingSignIn } from './pluginData';
 export interface SignInData { pendingSignIn?: PendingSignIn; clientId?: string }
 type SignInParams = Record<string, string | undefined>;
 export interface SignInPorts {
-  persist(): Promise<void>;
+  persist(): Promise<unknown>;
   exchange(pending: { meta: OAuthMeta; clientId: string; verifier: string }, code: string): Promise<Tokens>;
   /** Stores the tokens and opens the session on them. */
   start(tokens: Tokens): Promise<void>;

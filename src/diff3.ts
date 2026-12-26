@@ -41,16 +41,21 @@ function splitLines(text: string): string[] {
   return text.replaceAll('\r\n', '\n').replaceAll('\r', '\n').split('\n');
 }
 
+/** Not `push(...lines)`: a call takes only so many arguments, and a long note has more lines than that. */
+function append(to: string[], lines: string[]): void {
+  for (const line of lines) to.push(line);
+}
+
 function renderSide(base: string[], bStart: number, bEnd: number, changes: Change[]): string[] {
   if (changes.length === 0) return base.slice(bStart, bEnd);
   const result: string[] = [];
   let pos = bStart;
   for (const c of changes) {
-    if (c.baseStart > pos) result.push(...base.slice(pos, c.baseStart));
-    result.push(...c.replacement);
+    if (c.baseStart > pos) append(result, base.slice(pos, c.baseStart));
+    append(result, c.replacement);
     pos = c.baseEnd;
   }
-  if (pos < bEnd) result.push(...base.slice(pos, bEnd));
+  if (pos < bEnd) append(result, base.slice(pos, bEnd));
   return result;
 }
 
@@ -145,6 +150,54 @@ function diff(base: string[], variant: string[], isLocal: boolean): Change[] {
   return changes;
 }
 
+/**
+ * Whether [text] already has what changed from [base] to [edited]: every line added is there, every line removed is not.
+ * Blank lines, or lines only moved, tell nothing. Lines are counted between the lines all three texts hold exactly once, so
+ * an equal line under another heading does not pass for this one. Where such a stretch is not the edited one, and a changed
+ * line repeats in it or a new line stands between other lines there, counting cannot tell whose edit it is: then merging the
+ * edit into [text] must change nothing either.
+ */
+export function hasEdits(base: string, edited: string, text: string): boolean {
+  const count = (lines: string[]) => {
+    const counts = new Map<string, number>();
+    for (const l of lines) counts.set(l, (counts.get(l) ?? 0) + 1);
+    return counts;
+  };
+  const texts = [base, edited, text].map((t) => splitLines(t).filter((l) => l.trim() !== ''));
+  const counts = texts.map(count);
+  const anchors = texts.map((t) => t.filter((l) => counts.every((c) => c.get(l) === 1)));
+  const moved = !listEquals(anchors[0]!, anchors[1]!) || !listEquals(anchors[0]!, anchors[2]!);
+  const ends = new Set(moved ? [] : anchors[0]);
+  const stretches = (lines: string[]) => {
+    const parts: string[][] = [[]];
+    for (const l of lines) if (ends.has(l)) parts.push([]); else parts[parts.length - 1]!.push(l);
+    return parts;
+  };
+  // Undefined is the line that ends the stretch, the same one in every text.
+  const sameNeighbor = (line: string, a: string[], b: string[]) => {
+    const i = a.indexOf(line);
+    return b.some((l, j) => l === line && (a[i + 1] === b[j + 1] || a[i - 1] === b[j - 1]));
+  };
+  const [was, now, there] = texts.map(stretches) as [string[][], string[][], string[][]];
+  let changed = false;
+  let unsure = false;
+  for (let i = 0; i < was.length; i++) {
+    const [old, mine, its] = [count(was[i]!), count(now[i]!), count(there[i]!)];
+    const asEdited = listEquals(now[i]!, there[i]!);
+    for (const l of new Set([...old.keys(), ...mine.keys()])) {
+      const before = old.get(l) ?? 0;
+      const after = mine.get(l) ?? 0;
+      if (before === after) continue;
+      const has = its.get(l) ?? 0;
+      if (after > before ? has < after : has > after) return false;
+      changed = true;
+      if (!asEdited && (before > 1 || after > 1 || (after === 1 && !sameNeighbor(l, now[i]!, there[i]!)))) unsure = true;
+    }
+  }
+  if (!changed || !unsure) return changed;
+  return listEquals(splitLines(diff3Merge(base, edited, text).mergedText), splitLines(text));
+}
+
 /** Line-based 3-way merge of [local] and [remote] against [base]; conflicts get git-style markers. */
 export function diff3Merge(base: string, local: string, remote: string): Diff3Result {
   if (local === remote) return { mergedText: local, hasConflicts: false };
@@ -181,22 +234,26 @@ export function diff3Merge(base: string, local: string, remote: string): Diff3Re
   const out: string[] = [];
   let current = 0;
   for (const g of groups) {
-    if (g.baseStart > current) out.push(...baseLines.slice(current, g.baseStart));
+    if (g.baseStart > current) append(out, baseLines.slice(current, g.baseStart));
     const localLines = renderSide(baseLines, g.baseStart, g.baseEnd, g.localChanges);
     const remoteLines = renderSide(baseLines, g.baseStart, g.baseEnd, g.remoteChanges);
     if (g.remoteChanges.length === 0) {
-      out.push(...localLines);
+      append(out, localLines);
     } else if (g.localChanges.length === 0) {
-      out.push(...remoteLines);
+      append(out, remoteLines);
     } else if (listEquals(localLines, remoteLines)) {
-      out.push(...localLines);
+      append(out, localLines);
     } else {
       hasConflicts = true;
-      out.push('<<<<<<< LOCAL', ...localLines, '=======', ...remoteLines, '>>>>>>> REMOTE');
+      out.push('<<<<<<< LOCAL');
+      append(out, localLines);
+      out.push('=======');
+      append(out, remoteLines);
+      out.push('>>>>>>> REMOTE');
     }
     current = g.baseEnd;
   }
-  if (current < baseLines.length) out.push(...baseLines.slice(current));
+  if (current < baseLines.length) append(out, baseLines.slice(current));
 
   return { mergedText: out.join(lineEnding(base, local, remote)), hasConflicts };
 }

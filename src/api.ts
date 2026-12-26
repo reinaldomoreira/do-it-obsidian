@@ -1,11 +1,15 @@
 import { AuthError, RevokedError, type Session } from './auth';
+import { isUuid } from './frontmatter';
 import type { HttpPort, HttpResponse } from './http';
 
 export type Role = 'owner' | 'editor' | 'viewer';
+export interface Membership { notebook_id: string; user_id: string; role: Role }
 export interface RemoteNotebook { id: string; owner_id: string; name: string; parent_id: string | null; is_general: boolean;
   order_key: string; version: number; updated_at: string; deleted_at: string | null }
 export interface RemoteNote { id: string; owner_id: string; notebook_id: string; title: string; content: string; is_template: boolean;
   order_key: string; version: number; created_at: string; updated_at: string; deleted_at: string | null }
+/** What counting notes needs, without their text. */
+export type NoteHead = Pick<RemoteNote, 'id' | 'notebook_id' | 'is_template' | 'deleted_at'>;
 export interface Cursor { updatedAt: string; id: string }
 export interface NewNote { id: string; owner_id: string; notebook_id: string; title: string; content: string; order_key: string; created_at: string }
 export interface NewNotebook { id: string; owner_id: string; name: string; parent_id: string | null; order_key: string; created_at: string }
@@ -15,9 +19,11 @@ export interface DoitApi {
   userId(): string;
   grantWritable(): Promise<boolean>;                                   // rpc oauth_grant_writable
   listNotebooks(): Promise<RemoteNotebook[]>;                          // every visible notebook, live and deleted
-  listMemberships(): Promise<{ notebook_id: string; role: Role }[]>;   // the caller's own rows
+  listMemberships(notebookIds: string[]): Promise<Membership[]>;       // everyone's, of those notebooks; a failed or empty answer throws, or a shared one would pass for private
   notesSince(cursor: Cursor | null, limit: number): Promise<RemoteNote[]>; // keyset ascending by (updated_at, id)
   notesIn(notebookIds: string[]): Promise<RemoteNote[]>;               // full fetch, live and deleted, paged internally
+  noteHeadsIn(notebookIds: string[]): Promise<NoteHead[]>;             // the same notes, without the content
+  orderKeysIn(notebookId: string): Promise<string[]>;                  // the order key of every note, live and deleted, without the content
   notesByIds(ids: string[]): Promise<RemoteNote[]>;
   insertNote(row: NewNote): Promise<RemoteNote | null>;                // null = refused by policy
   patchNote(id: string, version: number, patch: Partial<Pick<RemoteNote, 'title' | 'content' | 'notebook_id' | 'deleted_at' | 'order_key'>>): Promise<PatchResult<RemoteNote>>;
@@ -30,6 +36,8 @@ export interface DoitApi {
 }
 
 export class OfflineError extends Error {}
+/** Requests carry no limit of their own in Obsidian: one that never answers would hold the run, and the settings trees, for good. */
+export const REQUEST_LIMIT_MS = 120_000;
 export class ApiError extends Error {
   constructor(readonly status: number, readonly code?: string) { super(`do-it API answered HTTP ${status}${code ? ` (${code})` : ''}`); }
 }
@@ -49,6 +57,9 @@ const chunks = <T>(xs: T[], n = CHUNK): T[][] => {
 };
 const query = (params: [string, string][]) => params.map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&');
 const inList = (ids: string[]) => `in.(${ids.join(',')})`;
+// For ids read from note text: one that only looks like a UUID (36 hex digits and dashes, as the token pattern allows) would
+// fail the whole `in.(...)` request (22P02), and every vault that pulls that note with it. It matches no row anyway.
+const uuids = (ids: string[]) => ids.filter(isUuid);
 const isUnauthorized = (res: HttpResponse) => res.status === 403 || errorCode(res) === '42501';
 const errorCode = (res: HttpResponse): string | undefined => {
   try {
@@ -66,7 +77,7 @@ export class PostgrestApi implements DoitApi {
 
   private async raw(method: 'GET' | 'POST' | 'PATCH', path: string, token: string, body?: unknown, prefer?: string): Promise<HttpResponse> {
     // The HttpPort contract: a network failure is already an OfflineError, so anything else thrown here is a bug and must not read as "offline".
-    return await this.http({
+    const answer = this.http({
       url: `${this.cfg.supabaseUrl}/rest/v1/${path}`,
       method,
       headers: {
@@ -78,6 +89,14 @@ export class PostgrestApi implements DoitApi {
       },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
+    // Only here, not in the HttpPort: a token refresh cut short would lose the new token, and the sign-in with it.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const limit = new Promise<never>((_, fail) => { timer = setTimeout(() => fail(new OfflineError('no answer in time')), REQUEST_LIMIT_MS); });
+    try {
+      return await Promise.race([answer, limit]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   private async token(get: () => Promise<string>): Promise<string> {
@@ -106,7 +125,10 @@ export class PostgrestApi implements DoitApi {
   }
 
   private async get<T>(path: string): Promise<T[]> {
-    return rows<T>(this.ensureOk(await this.send('GET', path)));
+    const res = this.ensureOk(await this.send('GET', path));
+    // No rows is `[]`. An answer with no body, as of a proxy, says nothing.
+    if (!res.text) throw new ApiError(res.status);
+    return rows<T>(res);
   }
 
   /** Keyset on id: a stable total order, so rows are neither skipped nor repeated while others change. */
@@ -127,9 +149,10 @@ export class PostgrestApi implements DoitApi {
 
   listNotebooks() { return this.getAll<RemoteNotebook>('notebooks', NOTEBOOK_COLS, []); }
 
-  async listMemberships() {
-    const r = await this.getAll<{ id: string; notebook_id: string; role: Role }>('notebook_memberships', 'id,notebook_id,role', [['user_id', `eq.${this.userId()}`]]);
-    return r.map(({ notebook_id, role }) => ({ notebook_id, role }));
+  // Always by notebook: without that filter the server checks the rows of every user there is.
+  async listMemberships(notebookIds: string[]) {
+    const r = await this.inNotebooks<Membership & { id: string }>(notebookIds, 'id,notebook_id,user_id,role', 'notebook_memberships');
+    return r.map(({ notebook_id, user_id, role }) => ({ notebook_id, user_id, role }));
   }
 
   // Strict keyset, not `updated_at=gte.T` plus de-duplication: when a whole page shares one timestamp (a bulk import),
@@ -141,15 +164,22 @@ export class PostgrestApi implements DoitApi {
     return this.get<RemoteNote>(`notes?${query([['select', NOTE_COLS], ...filters, ['order', 'updated_at.asc,id.asc'], ['limit', String(limit)]])}`);
   }
 
-  async notesIn(notebookIds: string[]) {
-    const out: RemoteNote[] = [];
-    for (const ids of chunks(notebookIds)) out.push(...await this.getAll<RemoteNote>('notes', NOTE_COLS, [['notebook_id', inList(ids)]]));
+  private async inNotebooks<T extends { id: string }>(notebookIds: string[], select: string, table = 'notes') {
+    const out: T[] = [];
+    for (const ids of chunks(notebookIds)) out.push(...await this.getAll<T>(table, select, [['notebook_id', inList(ids)]]));
     return out;
+  }
+
+  notesIn(notebookIds: string[]) { return this.inNotebooks<RemoteNote>(notebookIds, NOTE_COLS); }
+  noteHeadsIn(notebookIds: string[]) { return this.inNotebooks<NoteHead>(notebookIds, 'id,notebook_id,is_template,deleted_at'); }
+
+  async orderKeysIn(notebookId: string) {
+    return (await this.getAll<{ id: string; order_key: string }>('notes', 'id,order_key', [['notebook_id', inList([notebookId])]])).map((n) => n.order_key);
   }
 
   async notesByIds(ids: string[]) {
     const out: RemoteNote[] = [];
-    for (const c of chunks(ids)) out.push(...await this.get<RemoteNote>(`notes?${query([['select', NOTE_COLS], ['id', inList(c)]])}`));
+    for (const c of chunks(uuids(ids))) out.push(...await this.get<RemoteNote>(`notes?${query([['select', NOTE_COLS], ['id', inList(c)]])}`));
     return out;
   }
 
@@ -211,7 +241,7 @@ export class PostgrestApi implements DoitApi {
 
   async taskTitles(ids: string[]) {
     const out: Record<string, string> = {};
-    for (const c of chunks(ids)) {
+    for (const c of chunks(uuids(ids))) {
       for (const t of await this.get<{ id: string; title: string }>(`tasks?${query([['select', 'id,title'], ['id', inList(c)]])}`)) out[t.id] = t.title;
     }
     return out;

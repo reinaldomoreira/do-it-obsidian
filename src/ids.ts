@@ -49,3 +49,10 @@ export const noteConflictId = (noteId: string, baseCapturedAt: string, content: 
 
 /** Plugin-only: the id a file gets when the one it carries belongs to a row we cannot see. Deterministic, so a retry after a crash reuses it. */
 export const noteReidId = (foreignId: string, content: string): Promise<string> => uuidv5(`note_reid:${foreignId}:${content}`);
+
+/** Plugin-only: how the ids of a note's copies end, so that any device can tell which note a copy came from. */
+export const copyMark = async (noteId: string): Promise<string> => (await uuidv5(`note_copy:${noteId}`)).slice(24);
+
+/** Tells whether a file still has the text it had, without keeping the text. */
+export const textHash = async (text: string): Promise<string> =>
+  [...new Uint8Array(await crypto.subtle.digest('SHA-1', new TextEncoder().encode(text)))].map((x) => x.toString(16).padStart(2, '0')).join('');

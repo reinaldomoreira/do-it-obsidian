@@ -2,6 +2,9 @@ import { normalizePath, TFile, TFolder, type App } from 'obsidian';
 import { normalizeDoitId } from './frontmatter';
 import type { VaultPort } from './vault';
 
+/** Obsidian's read drops a leading byte order mark but its process, and the text it leaves in memory, do not, so the port never shows one: the engine sees one text for both. */
+const withoutBom = (text: string): string => text.replace(/^\uFEFF/, '');
+
 export class ObsidianVault implements VaultPort {
   constructor(private readonly app: App) {}
 
@@ -22,15 +25,19 @@ export class ObsidianVault implements VaultPort {
     return this.app.vault.getMarkdownFiles().map((f) => f.path);
   }
 
-  read(path: string): Promise<string> {
-    return this.app.vault.read(this.file(path));
+  async read(path: string): Promise<string> {
+    return withoutBom(await this.app.vault.read(this.file(path)));
+  }
+
+  async cachedRead(path: string): Promise<string> {
+    return withoutBom(await this.app.vault.cachedRead(this.file(path)));
   }
 
   // process() reads and writes in one step, so a keystroke between the engine's read and this write is never overwritten.
   async writeIf(path: string, expected: string, text: string): Promise<boolean> {
     let ok = false;
     await this.app.vault.process(this.file(path), (current) => {
-      ok = current === expected;
+      ok = withoutBom(current) === expected;
       return ok ? text : current;
     });
     return ok;
@@ -51,9 +58,10 @@ export class ObsidianVault implements VaultPort {
     await this.app.fileManager.renameFile(f, normalizePath(to));
   }
 
-  async trash(path: string): Promise<void> {
+  async trash(path: string): Promise<boolean> {
     const f = this.app.vault.getAbstractFileByPath(normalizePath(path));
-    if (f) await this.app.fileManager.trashFile(f);
+    // Older Obsidian versions resolve to nothing: only an explicit false is a failure.
+    return !f || (await this.app.fileManager.trashFile(f)) !== false;
   }
 
   exists(path: string): boolean {

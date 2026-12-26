@@ -58,8 +58,15 @@ export function coversNotebook(sel: Selection, id: string, notebooks: RemoteNote
   return false;
 }
 
+/** Without the exclusions of what is below [id]: ticking a notebook ticks its whole subtree. */
+function liftBelow(sel: Selection, id: string, notebooks: RemoteNotebook[]): Selection {
+  const below = descendants(id, notebooks);
+  return { ...sel, excludedNotebooks: sel.excludedNotebooks.filter((x) => !below.has(x)) };
+}
+
 /** Pairs [folder] with [dest] (a notebook, or null for the top level); the exclusions at or below it go with it. */
-export function tickFolder(sel: Selection, folder: string, dest: string | null): Selection {
+export function tickFolder(given: Selection, folder: string, dest: string | null, notebooks: RemoteNotebook[] = []): Selection {
+  const sel = dest === null ? given : liftBelow(given, dest, notebooks);
   return { ...sel, excludedFolders: sel.excludedFolders.filter((e) => !isUnder(e, folder)), pairs: withPair(sel.pairs, { folder, notebookId: dest }) };
 }
 
@@ -76,12 +83,14 @@ export function retickFolder(sel: Selection, folder: string, k: Known): Selectio
 }
 
 /** Pairs [notebookId] with [folder]; a pair root syncs even where an outer pair excludes it, so its exclusion goes. */
-export function tickNotebook(sel: Selection, notebookId: string, folder: string): Selection {
+export function tickNotebook(given: Selection, notebookId: string, folder: string, notebooks: RemoteNotebook[] = []): Selection {
+  const sel = liftBelow(given, notebookId, notebooks);
   return { ...sel, excludedNotebooks: sel.excludedNotebooks.filter((id) => id !== notebookId), pairs: withPair(sel.pairs, { folder, notebookId }) };
 }
 
 /** [notebookId] ticked again under the pair that covers it, by clearing what hid it; null when it needs a folder of its own. */
-export function retickNotebook(sel: Selection, notebookId: string, k: Known): Selection | null {
+export function retickNotebook(given: Selection, notebookId: string, k: Known): Selection | null {
+  const sel = liftBelow(given, notebookId, k.notebooks);
   // A notebook hidden by unticking its folder in the vault tree comes back with that folder.
   const at = plan(sel, k).dropped.find((n) => n.nb.id === notebookId)?.folder;
   const next = {
@@ -95,11 +104,13 @@ export function retickNotebook(sel: Selection, notebookId: string, k: Known): Se
 /** An exclusion only means something under a pair: once its pair is gone it would hide the subtree from the next pair that covers it. */
 function dropStaleExclusions(sel: Selection, notebooks: RemoteNotebook[]): Selection {
   const unexcluded = { ...sel, excludedNotebooks: [] };
+  const listed = new Set(notebooks.map((n) => n.id));
   return {
     ...sel,
     excludedFolders: sel.excludedFolders.filter((e) => sel.pairs.some((p) => e !== p.folder && isUnder(e, p.folder))),
-    // An unknown notebook list (signed out) cannot say which exclusions are stale, so they stay.
-    excludedNotebooks: notebooks.length === 0 ? sel.excludedNotebooks : sel.excludedNotebooks.filter((id) => coversNotebook(unexcluded, id, notebooks)),
+    // An unknown notebook list (signed out) cannot say which exclusions are stale, so they stay. So does
+    // the one of a notebook only missing from the list: it may come back.
+    excludedNotebooks: notebooks.length === 0 ? sel.excludedNotebooks : sel.excludedNotebooks.filter((id) => !listed.has(id) || coversNotebook(unexcluded, id, notebooks)),
   };
 }
 
@@ -129,6 +140,18 @@ export function untickNotebook(sel: Selection, notebookId: string, notebooks: Re
     excludedNotebooks: coversNotebook(base, notebookId, notebooks) ? uniq([...kept, notebookId]) : kept,
     excludedFolders: uniq([...sel.excludedFolders, ...goneFolders.filter((f) => coversFolder(base, f))]),
   }, notebooks);
+}
+
+/**
+ * The pairs of [notebookIds] removed, and nothing else (unlike unticking, which also takes the pairs below). A removed pair's
+ * folder that another pair still covers stays out of it, and exclusions left under no pair go.
+ */
+export function dropPairs(sel: Selection, notebookIds: string[]): Selection {
+  const pairs = sel.pairs.filter((p) => p.notebookId === null || !notebookIds.includes(p.notebookId));
+  const base = { ...sel, pairs };
+  const goneFolders = sel.pairs.filter((p) => !pairs.includes(p)).map((p) => p.folder);
+  const excludedFolders = uniq([...sel.excludedFolders, ...goneFolders.filter((f) => coversFolder(base, f))]);
+  return { ...base, excludedFolders: excludedFolders.filter((e) => pairs.some((p) => e !== p.folder && isUnder(e, p.folder))) };
 }
 
 // The pickers offer only what is not ticked yet: a ticked item moves by unticking it first, and a second pair over it would

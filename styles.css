@@ -4,6 +4,18 @@
   border-top: none;
 }
 
+/* A fieldset only to disable the whole tree at once. */
+.do-it-tree-box {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+
+.do-it-tree-box:disabled {
+  opacity: 0.6;
+}
+
 .do-it-tree {
   list-style: none;
   padding-inline-start: 0;
@@ -33,6 +45,22 @@ button.do-it-tree-toggle {
   border: none;
   box-shadow: none;
   color: var(--text-muted);
+}
+
+/* A finger needs 44px. The extra width goes into the empty space at the arrow's left, so the arrow and the indent stay where they are. */
+@media (pointer: coarse) {
+  .do-it-tree-row {
+    min-height: 44px;
+  }
+
+  .do-it-tree-toggle,
+  button.do-it-tree-toggle {
+    box-sizing: border-box;
+    width: 44px;
+    height: 44px;
+    margin-inline-start: calc(1.5em - 44px);
+    padding-inline-start: calc(44px - 1.5em);
+  }
 }
 
 .do-it-tree-label {
