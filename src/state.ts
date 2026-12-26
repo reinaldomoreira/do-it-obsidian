@@ -60,8 +60,10 @@ export interface NotebookState {
   oldNames?: string[];
   /** Its folder was not in the vault at the end of the last run: another folder may take the name. */
   gone?: true;
-  /** The folder was there and matched by its name, its place or its notes. The plugin did not make it, Obsidian told of no rename and the user did not tick it. False once the user confirmed it, until a note of the notebook is in it again. */
+  /** The folder was there and matched by its name, its place or its notes. The plugin did not make it, Obsidian told of no rename and the user did not tick it. False once the user confirmed it, until a note of the notebook is in it again, or those that were in it are elsewhere. */
   guess?: boolean;
+  /** When other people read it: notes that had a path in its folder at the end of the last run but no file there, or the other way round. Only others tell that the folder is another one since. */
+  away?: string[];
   /** Obsidian saw the user move its folder to another one, and do-it does not have it there yet. */
   dragged?: true;
 }
@@ -141,7 +143,10 @@ export function noteIndex(data: SyncData): NoteIndex {
 /** Records that the user moved a note's file while Obsidian is open. Several notes can have its path; [id], the one in the file, tells which it is. True when it is one. */
 export function fileMoved(data: SyncData, from: string, to: string, id: string | null = null, { byPath } = noteIndex(data)): boolean {
   const named = id === null ? undefined : data.notes[id];
-  const S = named && !named.trashed && fileOf(named) === from ? named : byPath.get(from);
+  const at = byPath.get(from);
+  // A note whose file waits elsewhere, or is another one by now, has made no move with the one that took its place: it would go where that went.
+  const its = at !== undefined && (id === null ? fileOf(at) === from : at === named || at.carries === id);
+  const S = named && !named.trashed && fileOf(named) === from ? named : its ? at : undefined;
   if (!S) return false;
   if (byPath.get(from) === S) byPath.delete(from);
   byPath.set(to, S);
@@ -206,7 +211,8 @@ export function renameFolderInState(data: SyncData, from: string, to: string): v
 /** The folder is no longer in the vault: one that comes to its path is another one, which may hold what other people must not read. True when it was a notebook's. */
 export function folderGone(data: SyncData, folder: string): boolean {
   const lost = Object.values(data.notebooks).filter((s) => isUnder(s.folder.toLowerCase(), folder.toLowerCase()));
-  for (const s of lost) s.guess = true;
+  // Also gone, so that the next run does not wonder where it went.
+  for (const s of lost) { s.guess = true; s.gone = true; }
   return lost.length > 0;
 }
 

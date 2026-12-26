@@ -11,7 +11,7 @@ import { basename, byDepthThenName, dirname, isDerivedName, isUnder, join, lower
 import type { Key } from './i18n';
 import { liveChildren, liveIds, visibleParent } from './roots';
 import { coversFolder, dropPairs, renameFolder, type Selection } from './selection';
-import { folderGone, isKeptMove, lastOf, renameFolderInState, renameKept, unsettled, type NoteState, type SyncData } from './state';
+import { folderGone, isKeptMove, lastOf, renameFolderInState, renameKept, unsettled, type NotebookState, type NoteState, type SyncData } from './state';
 import { checkTakenOver } from './takeover';
 import { depthOf, heightOf, planSelection, type Plan, type TreeNode } from './tree';
 import { guarded, VaultError, type VaultPort } from './vault';
@@ -165,24 +165,31 @@ function followRebases(data: SyncData, follow: Follow): () => void {
   return () => { set.delete(follow); };
 }
 
+/** The place [at], or the next free one by its side, for a notebook called [name]. */
+function freeFolder(at: string, name: string, taken: (path: string) => boolean): string {
+  // From the notebook's name, or `Home (1) (1)` would read as a rename of the notebook Home.
+  const own = sanitizeFileName(name);
+  return join(dirname(at), uniqueName(isDerivedName(basename(at), own) ? own : basename(at), (n) => taken(join(dirname(at), n))));
+}
+
 /**
  * A folder rename or move followed in the selection (in place), in the sync state and in a running sync's tree and selection.
- * A notebook whose folder is gone still claims its name: when [to] is that name, it gets a free one first, or two notebooks would
+ * A notebook whose folder is gone still claims its name: when a folder comes to that name, it gets a free one first, or two notebooks would
  * claim one folder and the notes of one could go to the other. [exists] keeps a folder that is there (on Linux, one that differs only by case).
+ * [found]: no event told of the move, only the notes in [to]. A folder below it is then a guess, which gives way to a notebook that has that place.
  */
-function applyRebase(selection: Selection, data: SyncData, from: string, to: string, exists: (path: string) => boolean, byUser = false): void {
+function applyRebase(selection: Selection, data: SyncData, from: string, to: string, exists: (path: string) => boolean, { byUser = false, found = false } = {}): void {
   const entries = Object.values(data.notebooks);
-  const holder = entries.some((e) => isUnder(e.folder, from))
-    ? entries.find((e) => lower(e.folder) === lower(to) && !isUnder(e.folder, from) && (e.folder === to || !exists(e.folder)))
-    : undefined;
-  if (holder) {
-    const used = new Set([...entries.map((e) => e.folder), ...selection.pairs.map((p) => p.folder), ...selection.excludedFolders, to].map(lower));
-    // From the notebook's name, or `Home (1) (1)` would read as a rename of the notebook Home.
-    const name = sanitizeFileName(holder.name);
-    const base = isDerivedName(basename(to), name) ? name : basename(to);
-    const free = (n: string) => join(dirname(to), n);
-    applyRebase(selection, data, holder.folder, free(uniqueName(base, (n) => used.has(lower(free(n))) || exists(free(n)))), exists);
-  }
+  const moving = entries.filter((e) => isUnder(e.folder, from)).sort((x, y) => byDepthThenName(x.folder, y.folder));
+  const giveWay = (at: string, e?: NotebookState) => {
+    const holder = entries.find((h) => lower(h.folder) === lower(at) && !isUnder(h.folder, from) && (h.folder === at || !exists(h.folder)));
+    if (!holder) return;
+    const loser = e && found ? e : holder;
+    const used = new Set([...entries.flatMap((x) => [x.folder, rebase(x.folder, from, to)]), ...selection.pairs.map((p) => p.folder), ...selection.excludedFolders, from, to].map(lower));
+    applyRebase(selection, data, loser.folder, freeFolder(at, loser.name, (p) => used.has(lower(p)) || exists(p)), exists);
+  };
+  if (moving.length > 0) giveWay(to);
+  for (const e of moving) if (e.folder !== from && isUnder(e.folder, from)) giveWay(rebase(e.folder, from, to), e);
   Object.assign(selection, renameFolder(selection, from, to));
   renameFolderInState(data, from, to);
   for (const follow of runFollowers.get(data) ?? []) follow(from, to, byUser);
@@ -193,7 +200,7 @@ export function rebaseFolder(selection: Selection, data: SyncData, from: string,
   // Obsidian tells of the folder first, then of each one in it, which the state has at its new place by then: those moved along.
   const along = dirname(from) !== '' && !exists(dirname(from));
   if (!along && lower(from) !== lower(to)) folderGone(data, to); // the vault puts no folder on one that is there
-  applyRebase(selection, data, from, to, exists, true);
+  applyRebase(selection, data, from, to, exists, { byUser: true });
   if (!along && dirname(from) !== dirname(to)) for (const s of Object.values(data.notebooks)) if (s.folder === to) s.dragged = true;
 }
 
@@ -306,7 +313,7 @@ async function adoptVaultSpelling({ vault, selection, data }: SyncDeps, moves: M
       if (hit) break;
     }
     if (!hit) return;
-    applyRebase(selection, data, hit[0], hit[1], vault.exists);
+    applyRebase(selection, data, hit[0], hit[1], (p) => vault.exists(p));
   }
 }
 
@@ -382,7 +389,7 @@ async function releaseDeletedNotebooks({ vault, selection, data }: SyncDeps, not
   const letGo = (id: string) => !selection.excludedNotebooks.includes(id) && !unticked.some((u) => isUnder(data.notebooks[id]!.folder, u));
   for (const node of first.tree) {
     if (data.notebooks[node.nb.id] !== undefined) continue;
-    for (const id of deleted) if (data.notebooks[id] && lower(data.notebooks[id]!.folder) === lower(node.folder) && letGo(id)) delete data.notebooks[id];
+    for (const id of deleted) if (data.notebooks[id] && lower(data.notebooks[id].folder) === lower(node.folder) && letGo(id)) delete data.notebooks[id];
   }
 
   const eligible = deleted.filter((id) => data.notebooks[id] !== undefined && !awaitsTrash(data, id) && letGo(id));
@@ -408,7 +415,7 @@ async function releaseDeletedNotebooks({ vault, selection, data }: SyncDeps, not
     grew = false;
     for (const id of eligible) {
       if (used.has(id) || gone.has(id) || data.notebooks[id] === undefined) continue;
-      const folder = data.notebooks[id]!.folder;
+      const folder = data.notebooks[id].folder;
       if ([...used].some((d) => d !== id && isUnder(data.notebooks[d]!.folder, folder))) { used.add(id); grew = true; }
     }
   }
@@ -619,7 +626,7 @@ async function syncFolders(c: Ctx, rem: Remote): Promise<Folders> {
       }
       refreshUsed();
     }
-    applyRebase(selection, data, from, to, vault.exists);
+    applyRebase(selection, data, from, to, (p) => vault.exists(p));
     delete data.notebooks[id]!.dragged; // Obsidian told of this move too
     return true;
   };
@@ -670,7 +677,8 @@ async function syncFolders(c: Ctx, rem: Remote): Promise<Folders> {
       if (selection.pairs.some((p) => p.folder === folder)) return false;
       if (data.notebooks[other]!.gone) return true;
       const idsUnder = new Set([...ids].flatMap(([p, nid]) => (isUnder(p, folder) ? [nid] : [])));
-      const notes = Object.entries(data.notes).filter(([, n]) => !n.trashed && isUnder(n.path, folder));
+      // A note that Obsidian saw the user move out does not make the folder around it free for its namesake. Another folder renamed onto it is that one still.
+      const notes = Object.entries(data.notes).filter(([, n]) => !n.trashed && isUnder(n.path, folder) && (!namesake || isUnder(n.movedTo ?? n.path, folder)));
       return notes.some(([, n]) => n.notebookId === other && dirname(n.path) === folder) && !notes.some(([nid]) => idsUnder.has(nid));
     };
     const claimed = new Set(Object.entries(data.notebooks).filter(([other, s]) => other === id || !vacated(other, s.folder)).map(([, s]) => s.folder));
@@ -724,20 +732,43 @@ async function syncFolders(c: Ctx, rem: Remote): Promise<Folders> {
   /** How many of the notebook's notes have a file right in the folder, without one that the user moved. */
   const notesIn = async (id: string, folder: string) =>
     [...await idsByFile()].filter(([p, n]) => dirname(p) === folder && data.notes[n]?.movedTo === undefined && [rem.remote.get(n)?.notebook_id, data.notes[n]?.notebookId].includes(id)).length;
+  /**
+   * Whether [outer] has no file but in [folder], inside it, and those are only notes that do-it has in notebooks below that of [id], whose
+   * folders they are not in. [outer] can then be the notebook's without a note coming to it or leaving it.
+   */
+  const holdsNothing = async (id: string, folder: string, outer: string): Promise<boolean> => {
+    const ids = await idsByFile();
+    return vault.markdownFiles().every((p) => {
+      if (!isUnder(p, folder)) return !isUnder(p, outer);
+      const n = ids.get(p) ?? '';
+      const nbId = rem.remote.get(n)?.notebook_id ?? data.notes[n]?.notebookId;
+      return nbId !== undefined && nbId !== id && isBelow(nbId, id) && data.notes[n]?.movedTo === undefined && data.notebooks[nbId]?.folder !== dirname(p);
+    });
+  };
   // The notebook's folder may be another one by now: it was gone, or the notes that were in it are all elsewhere. One that Obsidian saw go to
-  // another folder, or come from there, says nothing.
+  // another folder, or come from there, says nothing, nor does a file of a note in the Trash, which can be a copy that came with another folder.
   for (const { nb, root } of tree) {
     const s = data.notebooks[nb.id];
     if (!s || root || s.guess || !isShared(nb.id) || !vault.exists(s.folder)) continue;
-    const below = Object.entries(data.notes).flatMap(([id, n]) => (isUnder(n.path, s.folder) && dirname(n.movedTo ?? n.path) === dirname(n.path) ? [[id, dirname(n.path)] as const] : []));
+    const below = Object.entries(data.notes).flatMap(([id, n]) => (!n.trashed && !s.away?.includes(id) && isUnder(n.path, s.folder) && dirname(n.movedTo ?? n.path) === dirname(n.path) ? [[id, dirname(n.path)] as const] : []));
     // One further down tells less: the folder moved into a new one of its name has a folder at that path too.
     const direct = below.filter(([, folder]) => folder === s.folder);
     const sat = new Map(direct.length > 0 ? direct : below);
-    const files = sat.size > 0 ? [...await idsByFile()].filter(([, id]) => sat.has(id)) : [];
+    const ids = [...await idsByFile()];
+    const files = ids.filter(([, id]) => sat.has(id));
+    // Another folder can have taken the place: notes of other notebooks are in it, and nobody saw them move there.
+    const strange = ids.some(([p, id]) => {
+      const n = data.notes[id];
+      return isUnder(p, s.folder) && n !== undefined && (rem.remote.get(id)?.notebook_id ?? n.notebookId) !== nb.id && !isUnder(n.path, s.folder) && !(n.movedTo && isUnder(n.movedTo, s.folder)) && !s.away?.includes(id);
+    });
     moves.check();
+    // Its own notes in place outrank those signs. One further down does not: its folder can have moved along with the other one.
+    // An empty folder tells nothing: with another notebook's folder missing since the last run, that one may have taken its name.
+    const lost = Object.values(data.notebooks).some((o) => o !== s && !o.gone && !vault.exists(o.folder));
+    const here = files.some(([p, id]) => dirname(p) === sat.get(id));
     if (s.gone) s.guess = true;
-    else if (files.some(([p, id]) => dirname(p) === sat.get(id))) delete s.guess;
-    else if (s.guess === undefined && files.length > 0) s.guess = true;
+    else if (here && (direct.length > 0 || !(strange || lost))) delete s.guess;
+    else if (files.length > 0 || strange || lost) s.guess = true;
   }
   // Before any folder moves: a notebook whose name another one's folder took would move that folder along with a rename made in do-it.
   // Again after each one found: the notebook it took the name from may have a folder under another name too.
@@ -757,7 +788,7 @@ async function syncFolders(c: Ctx, rem: Remote): Promise<Folders> {
       const found = await renamedFolderOf(nb.id, s.folder, left);
       moves.check();
       if (found) {
-        applyRebase(selection, data, s.folder, found, vault.exists);
+        applyRebase(selection, data, s.folder, found, (p) => vault.exists(p), { found: true });
         for (const e of Object.values(data.notebooks)) if (isUnder(e.folder, found)) e.guess = true;
         again = true;
       }
@@ -838,9 +869,22 @@ async function syncFolders(c: Ctx, rem: Remote): Promise<Folders> {
     const outer = `${at}/${s.folder.slice(at.length + 1).split('/')[0]!}`;
     if (!isDerivedName(basename(outer), sanitizeFileName(nb.name)) || !free(outer) || entryHolds(outer, nb.id)) continue;
     // The user may have made it around the folder, whose notes would then leave a notebook other people read: there only a note of the
-    // notebook in it tells that it is the notebook's.
-    if (sharesBelow(nb.id) && await notesIn(nb.id, outer) === 0) continue;
+    // notebook in it tells that it is the notebook's, or that nothing could leave or come to those people.
+    if (sharesBelow(nb.id) && await notesIn(nb.id, outer) === 0 && (s.dragged || !(await holdsNothing(nb.id, s.folder, outer)))) continue;
     point(new Map([[nb.id, [s.folder, outer]]]));
+  }
+  // A folder carried along with the one above it can have come to that of another notebook: it stays with the one that has more notes in it,
+  // else with the one that did not come there by a guess. That of a pair never moves.
+  // Compared as written: adoptVaultSpelling gave both the vault's case, and a vault that has two differing by case keeps both.
+  for (const { nb, root } of tree) {
+    const s = data.notebooks[nb.id];
+    const other = s && !root ? Object.keys(data.notebooks).find((id) => id !== nb.id && data.notebooks[id]!.folder === s.folder) : undefined;
+    if (!s || other === undefined) continue;
+    const o = data.notebooks[other]!;
+    const more = await notesIn(nb.id, s.folder) - await notesIn(other, s.folder);
+    const loser = o.parentFolder !== null && (more > 0 || (more === 0 && !s.guess && o.guess)) ? other : nb.id;
+    moves.check();
+    point(new Map([[loser, [s.folder, freeFolder(s.folder, data.notebooks[loser]!.name, (p) => entryHolds(p, loser) || vault.exists(p) || !free(p))]]]));
   }
   for (const [id, n] of Object.entries(data.notes)) if (n.path !== pathsBefore.get(id)) n.guess = true;
 
@@ -1061,7 +1105,7 @@ function twins(notebooks: SyncData['notebooks'], a: string, b: string): boolean 
 /** Every .md under a synced folder: which id each carries, which are new, and duplicate ids made unique. */
 async function scanLocal(c: Ctx, { remote }: Remote, { folderNb }: Folders): Promise<Scan> {
   const { moves, deps, newId, tell, attempt, treeIds, canWrite } = c;
-  const { vault, bases, data, selection } = deps;
+  const { vault, bases, data } = deps;
   const movedTo = new Map(Object.entries(data.notes).map(([id, S]) => [id, S.movedTo]));
   const texts = new Map<string, string>();
   const blocked = new Set<string>();
@@ -1753,7 +1797,10 @@ async function syncNotes(c: Ctx, rem: Remote, folders: Folders, scan: Scan): Pro
   // The file is gone from the synced folders: a delete in the vault, unless the guards below say otherwise.
   const gone = async (id: string, S: NoteState, R: RemoteNote | undefined, base: string): Promise<boolean> => {
     moves.check();
-    if (!left(id, S) || idPaths === null) return false;
+    if (idPaths === null) return false;
+    // A file with no id at its path may be the note's. In an unticked folder it is another one that took the place: no delete goes out from there.
+    if (!left(id, S) && (c.plan.folderTicked(dirname(S.path)) || idPaths.has(S.path))) return false;
+    moves.check();
     // Moved out of the synced folders: stop syncing it but keep the state, so it is neither deleted nor re-created. One the user
     // moved to another synced folder since the scan is the next run's: a state that took only its path would never sync again.
     const follow = (path: string): false => { if (!folderNb.has(dirname(path))) { S.path = path; delete S.guess; forgetMove(S); } return false; };
@@ -2027,7 +2074,11 @@ async function syncNotes(c: Ctx, rem: Remote, folders: Folders, scan: Scan): Pro
     Object.assign(S, { path: cur, baseCapturedAt: stamped, title, version, trashed: false });
     if (undoUnclear) markUndone();
     // One the user made while this note was on its way is the next run's.
-    if (!keptHere && (S.movedTo === scan.movedTo.get(id) || S.movedTo === cur)) { delete S.movedTo; delete S.movedInto; }
+    if (S.movedTo === scan.movedTo.get(id) || S.movedTo === cur) {
+      if (!keptHere) { delete S.movedTo; delete S.movedInto; }
+      // Renamed while Obsidian was closed: the next event names the file it is by now.
+      else if (S.movedTo !== undefined && dirname(S.movedTo) === dirname(cur)) S.movedTo = cur;
+    }
     delete S.unsure;
     delete S.guess;
     delete S.overlap;
@@ -2227,6 +2278,13 @@ async function syncNotes(c: Ctx, rem: Remote, folders: Folders, scan: Scan): Pro
     else if (of.length > 1) tell(many, { file: basename(of[0]!), count: String(of.length) });
   }
   if (Object.keys(keptFiles).length > 0) data.keptFiles = keptFiles; else delete data.keptFiles;
+  for (const [nbId, s] of Object.entries(data.notebooks)) {
+    if (!isShared(nbId)) { delete s.away; continue; }
+    const at = (p: string) => (texts.has(p) ? readDoitId(texts.get(p)!) : null);
+    const strange = [...texts.keys()].flatMap((p) => { const n = data.notes[at(p) ?? '']; return n && isUnder(p, s.folder) && vault.exists(p) && !isUnder(n.path, s.folder) ? [at(p)!] : []; });
+    const missing = Object.entries(data.notes).flatMap(([id, n]) => (!n.trashed && isUnder(n.path, s.folder) && (texts.has(n.path) ? at(n.path) !== id : !vault.exists(n.path)) ? [id] : []));
+    if (strange.length + missing.length > 0) s.away = [...strange, ...missing]; else delete s.away;
+  }
   for (const p of Object.keys(halfMade)) {
     moves.check();
     // Its note got a file elsewhere meanwhile (a new title or notebook in do-it), or gets none (trashed, or moved to an unticked

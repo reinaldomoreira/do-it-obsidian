@@ -90,12 +90,12 @@ export class PostgrestApi implements DoitApi {
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     // Only here, not in the HttpPort: a token refresh cut short would lose the new token, and the sign-in with it.
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const limit = new Promise<never>((_, fail) => { timer = setTimeout(() => fail(new OfflineError('no answer in time')), REQUEST_LIMIT_MS); });
+    let timer: number | undefined;
+    const limit = new Promise<never>((_, fail) => { timer = window.setTimeout(() => fail(new OfflineError('no answer in time')), REQUEST_LIMIT_MS); });
     try {
       return await Promise.race([answer, limit]);
     } finally {
-      clearTimeout(timer);
+      window.clearTimeout(timer);
     }
   }
 

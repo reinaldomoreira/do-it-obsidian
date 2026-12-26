@@ -1,4 +1,4 @@
-import { debounce, getLanguage, Notice, Plugin, TFolder, type ObsidianProtocolData, type TFile } from 'obsidian';
+import { debounce, getLanguage, Notice, Plugin, TFile, TFolder, type ObsidianProtocolData } from 'obsidian';
 import { PostgrestApi, type RemoteNotebook } from './api';
 import { authorizeUrl, discover, exchangeCode, pkcePair, register, Session, type TokenStore } from './auth';
 import { DeviceState, loadDeviceState, sharedData } from './deviceState';
@@ -131,11 +131,11 @@ export default class DoitSyncPlugin extends Plugin {
           rebaseFolder(this.data.selection, this.data.sync, oldPath, file.path, (p) => vault.exists(p));
           this.noteIndex = null;
           void this.save();
-        } else {
+        } else if (file instanceof TFile) {
           const index = (this.noteIndex ??= noteIndex(this.data.sync));
           if (this.runs.busy) this.noteIndex = null; // the run moves files too
           const followed = renameKept(this.data.sync, oldPath, file.path, index.holding);
-          const id = normalizeDoitId(this.app.metadataCache.getFileCache(file as TFile)?.frontmatter?.['doit-id']);
+          const id = normalizeDoitId(this.app.metadataCache.getFileCache(file)?.frontmatter?.['doit-id']);
           const moved = fileMoved(this.data.sync, oldPath, file.path, id, index);
           if (forgetRetiredFile(this.data.sync, oldPath) || followed || moved) this.saveMoves();
         }

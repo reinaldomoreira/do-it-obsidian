@@ -34,4 +34,4 @@ The build writes `main.js` next to `manifest.json`. It bakes in the do-it backen
 
 ## Development (private monorepo)
 
-The repository is mirrored from the do-it monorepo on every release. Behavior, limits and decisions are specified there, and the unit tests (which read shared fixtures from the monorepo) are not part of this mirror. Use `npm test` in the monorepo's `integrations/obsidian-plugin`.
+The repository is mirrored from the do-it monorepo on every release. Behavior, limits and decisions are specified there, and the unit tests (which read shared fixtures from the monorepo) are not part of this mirror. Use `npm test` and `npm run lint` in the monorepo's `integrations/obsidian-plugin`.

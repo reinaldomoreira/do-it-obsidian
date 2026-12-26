@@ -59,9 +59,9 @@ export function handOver(host: object, run: Promise<unknown>): Handover {
 export async function takeOver(host: object, ms: number): Promise<void> {
   const h = (host as Host)[SLOT];
   if (!h) return;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  await Promise.race([h.run.catch(() => undefined), new Promise((done) => { timer = setTimeout(done, ms); })]);
-  clearTimeout(timer);
+  let timer: number | undefined;
+  await Promise.race([h.run.catch(() => undefined), new Promise((done) => { timer = window.setTimeout(done, ms); })]);
+  window.clearTimeout(timer);
   for (let x: Handover | undefined = h; x; x = x.prev) x.superseded = true;
   if ((host as Host)[SLOT] === h) delete (host as Host)[SLOT];
 }

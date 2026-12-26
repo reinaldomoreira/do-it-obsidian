@@ -7,7 +7,7 @@ const RECORD = 'record';
 const done = <T>(req: IDBRequest<T>): Promise<T> =>
   new Promise((ok, fail) => {
     req.onsuccess = () => ok(req.result);
-    req.onerror = () => fail(req.error);
+    req.onerror = () => fail(req.error ?? new Error('IndexedDB request failed'));
   });
 
 async function connect(name: string): Promise<IDBDatabase> {
