@@ -24,7 +24,7 @@ import { SessionGuard } from './sessionGuard';
 import { completeSignIn, type SignInOutcome } from './signInReturn';
 import { DoitSettingTab } from './settingsTab';
 import { confirmFolder, confirmHeld, emptySyncData, fileMoved, folderGone, forgetCopy, forgetRetiredFile, heldCount, noteIndex, renameKept, type NoteIndex, type SyncData } from './state';
-import { rebaseFolder, RunStopped, runSync, waitLeft, type SyncDeps, type SyncReport } from './sync';
+import { hasFolder, rebaseFolder, RunStopped, runSync, waitLeft, type SyncDeps, type SyncReport } from './sync';
 
 const DEBOUNCE_MS = 5_000;
 /** Short: a move not saved when Obsidian is killed counts as one nobody saw. */
@@ -128,7 +128,7 @@ export default class DoitSyncPlugin extends Plugin {
         if (file instanceof TFolder) {
           // A running sync follows the rebase through its own follower.
           const vault = new ObsidianVault(this.app);
-          rebaseFolder(this.data.selection, this.data.sync, oldPath, file.path, (p) => vault.exists(p));
+          rebaseFolder(this.data.selection, this.data.sync, oldPath, file.path, (p) => vault.exists(p), (p) => hasFolder(vault, p));
           this.noteIndex = null;
           void this.save();
         } else if (file instanceof TFile) {
